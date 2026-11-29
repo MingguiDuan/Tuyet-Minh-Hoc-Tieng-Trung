@@ -3351,7 +3351,7 @@ function pickFc(extra){st.fcShow=false;const due=dueList();const pool=due.filter
 function grade(ok){const w=st.fc;const b=ok?Math.min(boxOf(w)+1,4):0;srs[w]={b,due:today()+(ok?INT[b]:0)};keep('dd-srs',srs);activity();pickFc();renderHead();renderBook();if(st.view==='read')renderStory()}
 
 /* ===== ElevenLabs 朗读（经 Worker 代理，Key 不暴露）===== */
-const TTS='https://tuyetminhhoctiengtrung.richardduan1999.workers.dev/'
+const TTS=new URL('https://tuyetminhhoctiengtrung.richardduan1999.workers.dev/').origin;
 let tok=0;
 const ttsAudio=new Audio();
 const ttsCache=new Map();
