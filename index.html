@@ -3350,48 +3350,79 @@ function pickFc(extra){st.fcShow=false;const due=dueList();const pool=due.filter
   st.fc='__done'}
 function grade(ok){const w=st.fc;const b=ok?Math.min(boxOf(w)+1,4):0;srs[w]={b,due:today()+(ok?INT[b]:0)};keep('dd-srs',srs);activity();pickFc();renderHead();renderBook();if(st.view==='read')renderStory()}
 
-/* ===== ElevenLabs 朗读（经 Worker 代理，Key 不暴露）===== */
-const TTS=new URL('https://tuyetminhhoctiengtrung.richardduan1999.workers.dev/').origin;
-let tok=0;
+/* ===== ElevenLabs v4：整句语境发音 ===== */
+const TTS='https://tuyetminhhoctiengtrung.richardduan1999.workers.dev';
+let tok=0,sliceRAF=0;
 const ttsAudio=new Audio();
-const ttsCache=new Map();
-function speak(text,onend,useApi=true){
-const my=++tok;
-const done=()=>{if(my===tok&&onend)onend()};
-ttsAudio.pause();
+const ttsCache=new Map(),ctxAudio=new Map(),wordSeg=new Map();
+try{ttsAudio.preservesPitch=ttsAudio.webkitPreservesPitch=true}catch(e){}
+const apiRate=()=>st.rate>=1?1:st.rate>=.85?.95:.8; // API 音频少拉伸，减少机器感；三档速度保留
+const cap=(m,n)=>{while(m.size>n){const k=m.keys().next().value,v=m.get(k);m.delete(k);if(typeof v==='string')try{URL.revokeObjectURL(v)}catch(e){}}};
+const b64Url=b=>{const s=atob(b),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return URL.createObjectURL(new Blob([u],{type:'audio/mpeg'}))};
+function playUrl(url,seg,onend,fallback){
+const my=tok;cancelAnimationFrame(sliceRAF);ttsAudio.onloadedmetadata=null;ttsAudio.pause();
+ttsAudio.src=url;ttsAudio.playbackRate=ttsAudio.defaultPlaybackRate=apiRate();
+const done=()=>{cancelAnimationFrame(sliceRAF);ttsAudio.pause();if(my===tok&&onend)onend()};
+ttsAudio.onended=done;
+ttsAudio.onerror=()=>{if(my===tok&&fallback)fallback()};
+const go=()=>{ttsAudio.onloadedmetadata=null;
+const start=seg?Math.max(0,seg.s-.05):0;
+if(seg){try{ttsAudio.currentTime=start}catch(e){}}
+ttsAudio.play().then(()=>{if(!seg)return;
+try{if(Math.abs(ttsAudio.currentTime-start)>.08)ttsAudio.currentTime=start}catch(e){}
+const end=seg.e+.12;
+const tick=()=>{if(my!==tok)return;if(ttsAudio.currentTime>=end){done();return}sliceRAF=requestAnimationFrame(tick)};
+sliceRAF=requestAnimationFrame(tick);
+}).catch(()=>{if(my===tok&&fallback)fallback()})};
+if(ttsAudio.readyState>=1)go();else ttsAudio.onloadedmetadata=go;
+}
+function speak(text,onend,useApi=true,prev='',next=''){
+const my=++tok;cancelAnimationFrame(sliceRAF);ttsAudio.onloadedmetadata=null;ttsAudio.pause();
 try{window.speechSynthesis&&window.speechSynthesis.cancel()}catch(e){}
-const local=()=>{ // 系统声音兜底：断网/额度用完/不支持时自动回退
-if(my!==tok)return;
-try{
-const ss=window.speechSynthesis;
-if(!ss){msg('Trình duyệt này không hỗ trợ phát âm.');reading=false;setPlaying(-1);return}
+const done=()=>{if(my===tok&&onend)onend()};
+const local=()=>{if(my!==tok)return;try{
+const ss=window.speechSynthesis;if(!ss){msg('Trình duyệt này không hỗ trợ phát âm.');reading=false;setPlaying(-1);return}
 const u=new SpeechSynthesisUtterance(text);u.lang='zh-CN';u.rate=st.rate;
 const v=ss.getVoices().find(v=>/zh[-_](CN|Hans)/i.test(v.lang));if(v)u.voice=v;
 u.onend=done;u.onerror=done;ss.speak(u);
-}catch(e){msg('Không phát âm được trên thiết bị này.')}
-};
+}catch(e){msg('Không phát âm được trên thiết bị này.')}};
 if(!useApi){local();return true}
-const play=url=>{if(my!==tok)return;
-ttsAudio.src=url;ttsAudio.playbackRate=ttsAudio.defaultPlaybackRate=st.rate;
-ttsAudio.onended=done;ttsAudio.onerror=local;ttsAudio.play().catch(local)};
-if(ttsCache.has(text)){play(ttsCache.get(text));return true}
-fetch(TTS+'/tts?t='+encodeURIComponent(text))
-.then(r=>{if(!r.ok)throw 0;return r.blob()})
-.then(b=>{if(my!==tok)return;
-if(ttsCache.size>=150){const k=ttsCache.keys().next().value;URL.revokeObjectURL(ttsCache.get(k));ttsCache.delete(k)}
-const u=URL.createObjectURL(b);ttsCache.set(text,u);play(u)})
-.catch(local);
+const key=text+''+prev+''+next;
+if(ttsCache.has(key)){playUrl(ttsCache.get(key),null,done,local);return true}
+const qs=new URLSearchParams({t:text});if(prev)qs.set('prev',prev);if(next)qs.set('next',next);
+fetch(TTS+'/tts?'+qs).then(r=>{if(!r.ok)throw 0;const ct=r.headers.get('content-type')||'';if(!ct.includes('audio'))throw 0;return r.blob()})
+.then(b=>{if(my!==tok)return;const u=URL.createObjectURL(b);ttsCache.set(key,u);cap(ttsCache,120);playUrl(u,null,done,local)})
+.catch(()=>local());
 return true;
+}
+function sayWord(w){
+if(!w)return;
+const ex=sentOf(w,st.view==='read'?st.id:null);
+if(!ex){speak(w);return}
+const my=++tok;cancelAnimationFrame(sliceRAF);ttsAudio.onloadedmetadata=null;ttsAudio.pause();
+try{window.speechSynthesis&&window.speechSynthesis.cancel()}catch(e){}
+const fb=()=>{if(my===tok)speak(w)};
+const ck=ex.t,wk=ck+''+w;
+const u0=ctxAudio.get(ck),g0=wordSeg.get(wk);
+if(u0&&g0){playUrl(u0,g0.e==null?null:g0,null,fb);return}
+fetch(TTS+'/word?'+new URLSearchParams({w,ctx:ck})).then(r=>{if(!r.ok)throw 0;return r.json()})
+.then(d=>{if(my!==tok)return;
+let u=ctxAudio.get(ck);if(!u){u=b64Url(d.a);ctxAudio.set(ck,u);cap(ctxAudio,60)}
+const g={s:d.s||0,e:d.e==null?null:d.e};wordSeg.set(wk,g);cap(wordSeg,300);
+playUrl(u,g.e==null?null:g,null,fb)})
+.catch(fb);
 }
 function setPlaying(i){st.playing=i;document.querySelectorAll('.sn.playing').forEach(x=>x.classList.remove('playing'));const el=document.querySelector(`.sn[data-sn="${i}"]`);if(el)el.classList.add('playing')}
 function playFrom(i,chain){
-  if(i>=st.sents.length){reading=false;setPlaying(-1);renderStory();return}
-  setPlaying(i);
-  const ok=speak(st.sents[i],()=>{if(chain&&reading)playFrom(i+1,true);else setPlaying(-1)});
-  if(!ok){reading=false;setPlaying(-1)}
-  return ok;
+if(i>=st.sents.length){reading=false;setPlaying(-1);renderStory();return}
+setPlaying(i);
+const s=S.find(x=>x.id===st.id);
+const prev=i>0?st.sents[i-1]:(s?s.t:''),next=st.sents[i+1]||'';
+const ok=speak(st.sents[i],()=>{if(chain&&reading)playFrom(i+1,true);else setPlaying(-1)},true,prev,next);
+if(!ok){reading=false;setPlaying(-1)}
+return ok;
 }
-function stopRead(){reading=false;tok++;st.playing=-1;;ttsAudio.pause();try{window.speechSynthesis&&window.speechSynthesis.cancel()}catch(e){}}
+function stopRead(){reading=false;tok++;st.playing=-1;cancelAnimationFrame(sliceRAF);ttsAudio.onloadedmetadata=null;ttsAudio.pause();try{window.speechSynthesis&&window.speechSynthesis.cancel()}catch(e){}}
 let mt;function msg(t){const m=$('#msg');if(!m)return;m.textContent=t;clearTimeout(mt);mt=setTimeout(()=>{const n=$('#msg');if(n)n.textContent=''},2600)}
 
 function openStory(id,push){
@@ -3418,20 +3449,20 @@ document.addEventListener('click',ev=>{
   if(t.dataset.s){const keepW=t.dataset.keep?st.w:null;openStory(t.dataset.s,true);if(keepW){pick(keepW)}
     if(t.dataset.top||t.closest('.ser')||window.innerWidth<=1100)$('#story').scrollIntoView({behavior:smooth(),block:'start'});return}
   if(t.dataset.si!==undefined){const i=+t.dataset.si;if(reading){reading=false;renderStory()}playFrom(i,false);return}
-  if(t.dataset.w){if(reading){stopRead()}st.playing=-1;pick(t.dataset.w);speak(t.dataset.w);return}
+  if(t.dataset.w){if(reading){stopRead()}st.playing=-1;if(t.dataset.w){if(reading){stopRead()}st.playing=-1;pick(t.dataset.w);sayWord(t.dataset.w);return};return}
   if(t.id==='exsay'){const ex=sentOf(st.w,st.view==='read'?st.id:null);if(ex)speak(ex.t);return}
   if(t.dataset.rm){book=book.filter(w=>w!==t.dataset.rm);saveBook();return}
   if(t.dataset.q!==undefined){const s=S.find(x=>x.id===st.id),a=st.ans[s.id]=st.ans[s.id]||{};const i=+t.dataset.q;if(a[i]!==undefined)return;a[i]=+t.dataset.o;
     if(Object.keys(a).length===s.q.length){activity();if(!done.includes(s.id)){done.push(s.id);keep('dd-done',done)}renderHead();renderList()}renderStory();return}
   switch(t.id){
     case 'tnext':newTrap();renderTraps();return;
-    case 'tsay':speak(st.tq.w);return;
+    case 'tsay':sayWord(st.tq.w);return;
     case 'tsave':{const w=st.tq.w;book=book.includes(w)?book.filter(x=>x!==w):[w,...book];saveBook();return}
     case 'py':st.py=!st.py;renderStory();return;
     case 'read':{if(reading){stopRead();renderStory();return}
       reading=true;renderStory();if(!playFrom(0,true)){reading=false;renderStory()}return}
     case 'sent':st.sent=!st.sent;renderStory();return;
-    case 'say':speak(st.w);return;
+    case 'say':sayWord(st.w);return;
     case 'save':{const w=st.w;book=book.includes(w)?book.filter(x=>x!==w):[w,...book];saveBook();return}
     case 'close':st.w=null;$('#wc').classList.remove('open');renderStory();return;
     case 'fc':if(st.fc){st.fc=null}else{pickFc()}renderBook();return;
@@ -3439,7 +3470,7 @@ document.addEventListener('click',ev=>{
     case 'fcyes':grade(true);return;
     case 'fcno':grade(false);return;
     case 'fcextra':pickFc(true);renderBook();return;
-    case 'fcsay':speak(st.fc);return;
+    case 'fcsay':sayWord(st.fc);return;
     case 'copy':{const rows=book.map(w=>{const e=D[w]||['','',''];return [w,e[0],e[1],e[2]].join('\t')}).join('\n');
       try{navigator.clipboard.writeText(rows).then(()=>msg('Đã sao chép '+book.length+' từ (chữ Hán · pinyin · Hán Việt · nghĩa).'),()=>msg('Trình duyệt chặn sao chép.'))}catch(e){msg('Trình duyệt chặn sao chép.')}return}
   }
