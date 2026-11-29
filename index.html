@@ -3352,11 +3352,13 @@ function grade(ok){const w=st.fc;const b=ok?Math.min(boxOf(w)+1,4):0;srs[w]={b,d
 
 /* ===== ElevenLabs v4：整句语境发音 ===== */
 const TTS='https://tuyetminhhoctiengtrung.richardduan1999.workers.dev';
+const FIX={'打烊':'打样'};
+const fx=t=>Object.keys(FIX).reduce((s,k)=>s.split(k).join(FIX[k]),t);
 let tok=0,sliceRAF=0;
 const ttsAudio=new Audio();
 const ttsCache=new Map(),ctxAudio=new Map(),wordSeg=new Map();
 try{ttsAudio.preservesPitch=ttsAudio.webkitPreservesPitch=true}catch(e){}
-const apiRate=()=>st.rate>=1?1:st.rate>=.85?.95:.8; // API 音频少拉伸，减少机器感；三档速度保留
+const apiRate=()=>st.rate>=1?1:st.rate>=.85?.95:.8;
 const cap=(m,n)=>{while(m.size>n){const k=m.keys().next().value,v=m.get(k);m.delete(k);if(typeof v==='string')try{URL.revokeObjectURL(v)}catch(e){}}};
 const b64Url=b=>{const s=atob(b),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return URL.createObjectURL(new Blob([u],{type:'audio/mpeg'}))};
 function playUrl(url,seg,onend,fallback){
@@ -3382,14 +3384,14 @@ try{window.speechSynthesis&&window.speechSynthesis.cancel()}catch(e){}
 const done=()=>{if(my===tok&&onend)onend()};
 const local=()=>{if(my!==tok)return;try{
 const ss=window.speechSynthesis;if(!ss){msg('Trình duyệt này không hỗ trợ phát âm.');reading=false;setPlaying(-1);return}
-const u=new SpeechSynthesisUtterance(text);u.lang='zh-CN';u.rate=st.rate;
+const u=new SpeechSynthesisUtterance(fx(text));u.lang='zh-CN';u.rate=st.rate;
 const v=ss.getVoices().find(v=>/zh[-_](CN|Hans)/i.test(v.lang));if(v)u.voice=v;
 u.onend=done;u.onerror=done;ss.speak(u);
 }catch(e){msg('Không phát âm được trên thiết bị này.')}};
 if(!useApi){local();return true}
-const key=text+''+prev+''+next;
+const key=fx(text)+'\u0001'+prev+'\u0001'+next;
 if(ttsCache.has(key)){playUrl(ttsCache.get(key),null,done,local);return true}
-const qs=new URLSearchParams({t:text});if(prev)qs.set('prev',prev);if(next)qs.set('next',next);
+const qs=new URLSearchParams({t:fx(text)});if(prev)qs.set('prev',prev);if(next)qs.set('next',next);
 fetch(TTS+'/tts?'+qs).then(r=>{if(!r.ok)throw 0;const ct=r.headers.get('content-type')||'';if(!ct.includes('audio'))throw 0;return r.blob()})
 .then(b=>{if(my!==tok)return;const u=URL.createObjectURL(b);ttsCache.set(key,u);cap(ttsCache,120);playUrl(u,null,done,local)})
 .catch(()=>local());
@@ -3402,10 +3404,10 @@ if(!ex){speak(w);return}
 const my=++tok;cancelAnimationFrame(sliceRAF);ttsAudio.onloadedmetadata=null;ttsAudio.pause();
 try{window.speechSynthesis&&window.speechSynthesis.cancel()}catch(e){}
 const fb=()=>{if(my===tok)speak(w)};
-const ck=ex.t,wk=ck+''+w;
+const ck=ex.t,wk=ck+'\u0001'+w;
 const u0=ctxAudio.get(ck),g0=wordSeg.get(wk);
 if(u0&&g0){playUrl(u0,g0.e==null?null:g0,null,fb);return}
-fetch(TTS+'/word?'+new URLSearchParams({w,ctx:ck})).then(r=>{if(!r.ok)throw 0;return r.json()})
+fetch(TTS+'/word?'+new URLSearchParams({w:fx(w),ctx:fx(ck)})).then(r=>{if(!r.ok)throw 0;return r.json()})
 .then(d=>{if(my!==tok)return;
 let u=ctxAudio.get(ck);if(!u){u=b64Url(d.a);ctxAudio.set(ck,u);cap(ctxAudio,60)}
 const g={s:d.s||0,e:d.e==null?null:d.e};wordSeg.set(wk,g);cap(wordSeg,300);
