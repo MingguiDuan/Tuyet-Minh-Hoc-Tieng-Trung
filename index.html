@@ -3398,24 +3398,58 @@ fetch(TTS+'/tts?'+qs).then(r=>{if(!r.ok)throw 0;const ct=r.headers.get('content-
 .catch(()=>local());
 return true;
 }
-function sayWord(w){
-if(!w)return;
-const ex=sentOf(w,st.view==='read'?st.id:null);
-if(!ex){speak(w);return}
-const my=++tok;cancelAnimationFrame(sliceRAF);ttsAudio.onloadedmetadata=null;ttsAudio.pause();
-try{window.speechSynthesis&&window.speechSynthesis.cancel()}catch(e){}
-const fb=()=>{if(my===tok)speak(w)};
-// 取该词在句中的位置，前后各 10 个字当上下文（只给 API 参考，不会被读出来）
-const ck=ex.t,idx=ck.indexOf(w);
-const prev=idx>0?ck.slice(Math.max(0,idx-10),idx):'';
-const next=idx+w.length<ck.length?ck.slice(idx+w.length,idx+w.length+10):'';
-const key=fx(w)+'\u0001'+fx(prev)+'\u0001'+fx(next);
-if(ttsCache.has(key)){playUrl(ttsCache.get(key),null,fb);return}
-const qs=new URLSearchParams({w:fx(w)});
-if(prev)qs.set('prev',fx(prev));if(next)qs.set('next',fx(next));
-fetch(TTS+'/word?'+qs).then(r=>{if(!r.ok)throw 0;const ct=r.headers.get('content-type')||'';if(!ct.includes('audio'))throw 0;return r.blob()})
-.then(b=>{if(my!==tok)return;const u=URL.createObjectURL(b);ttsCache.set(key,u);cap(ttsCache,120);playUrl(u,null,fb)})
-.catch(fb);
+function sayWord(w) {
+  if (!w) return;
+
+  const ex = sentOf(w, st.view === 'read' ? st.id : null);
+  const sentence = ex ? ex.t : '';
+  const index = sentence.indexOf(w);
+
+  if (index < 0) {
+    speak(w);
+    return;
+  }
+
+  const my = ++tok;
+  cancelAnimationFrame(sliceRAF);
+  ttsAudio.onloadedmetadata = null;
+  ttsAudio.pause();
+  window.speechSynthesis?.cancel();
+
+  const wordEnd = index + w.length;
+  const prev = sentence.slice(Math.max(0, index - 10), index);
+  const next = sentence.slice(wordEnd, wordEnd + 10);
+
+  const fallback = () => {
+    if (my === tok) speak(w, undefined, true, prev, next);
+  };
+
+  const key = 'word\u0001' + fx(w) + '\u0001' + fx(prev) + '\u0001' + fx(next);
+  if (ttsCache.has(key)) {
+    playUrl(ttsCache.get(key), null, null, fallback);
+    return;
+  }
+
+  const qs = new URLSearchParams({ w: fx(w) });
+  if (prev) qs.set('prev', fx(prev));
+  if (next) qs.set('next', fx(next));
+
+  fetch(TTS + '/word?' + qs)
+    .then(response => {
+      const contentType = response.headers.get('content-type') || '';
+      if (!response.ok || !contentType.includes('audio')) {
+        throw new Error('Word audio unavailable');
+      }
+      return response.blob();
+    })
+    .then(blob => {
+      if (my !== tok) return;
+      const url = URL.createObjectURL(blob);
+      ttsCache.set(key, url);
+      cap(ttsCache, 120);
+      playUrl(url, null, null, fallback);
+    })
+    .catch(fallback);
 }
 function setPlaying(i){st.playing=i;document.querySelectorAll('.sn.playing').forEach(x=>x.classList.remove('playing'));const el=document.querySelector(`.sn[data-sn="${i}"]`);if(el)el.classList.add('playing')}
 function playFrom(i,chain){
