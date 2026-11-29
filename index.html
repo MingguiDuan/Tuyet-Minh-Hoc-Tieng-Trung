@@ -3352,7 +3352,7 @@ function grade(ok){const w=st.fc;const b=ok?Math.min(boxOf(w)+1,4):0;srs[w]={b,d
 
 /* ===== ElevenLabs v4：整句语境发音 ===== */
 const TTS='https://tuyetminhhoctiengtrung.richardduan1999.workers.dev';
-const FIX={'打烊':'打样'};
+const FIX={"打烊":"打样"};
 const fx=t=>Object.keys(FIX).reduce((s,k)=>s.split(k).join(FIX[k]),t);
 let tok=0,sliceRAF=0;
 const ttsAudio=new Audio();
@@ -3379,6 +3379,7 @@ sliceRAF=requestAnimationFrame(tick);
 if(ttsAudio.readyState>=1)go();else ttsAudio.onloadedmetadata=go;
 }
 function speak(text,onend,useApi=true,prev='',next=''){
+text=fx(text); // ← 加这一行
 const my=++tok;cancelAnimationFrame(sliceRAF);ttsAudio.onloadedmetadata=null;ttsAudio.pause();
 try{window.speechSynthesis&&window.speechSynthesis.cancel()}catch(e){}
 const done=()=>{if(my===tok&&onend)onend()};
@@ -3404,14 +3405,16 @@ if(!ex){speak(w);return}
 const my=++tok;cancelAnimationFrame(sliceRAF);ttsAudio.onloadedmetadata=null;ttsAudio.pause();
 try{window.speechSynthesis&&window.speechSynthesis.cancel()}catch(e){}
 const fb=()=>{if(my===tok)speak(w)};
-const ck=ex.t,wk=ck+'\u0001'+w;
-const u0=ctxAudio.get(ck),g0=wordSeg.get(wk);
-if(u0&&g0){playUrl(u0,g0.e==null?null:g0,null,fb);return}
-fetch(TTS+'/word?'+new URLSearchParams({w:fx(w),ctx:fx(ck)})).then(r=>{if(!r.ok)throw 0;return r.json()})
-.then(d=>{if(my!==tok)return;
-let u=ctxAudio.get(ck);if(!u){u=b64Url(d.a);ctxAudio.set(ck,u);cap(ctxAudio,60)}
-const g={s:d.s||0,e:d.e==null?null:d.e};wordSeg.set(wk,g);cap(wordSeg,300);
-playUrl(u,g.e==null?null:g,null,fb)})
+// 取该词在句中的位置，前后各 10 个字当上下文（只给 API 参考，不会被读出来）
+const ck=ex.t,idx=ck.indexOf(w);
+const prev=idx>0?ck.slice(Math.max(0,idx-10),idx):'';
+const next=idx+w.length<ck.length?ck.slice(idx+w.length,idx+w.length+10):'';
+const key=fx(w)+'\u0001'+fx(prev)+'\u0001'+fx(next);
+if(ttsCache.has(key)){playUrl(ttsCache.get(key),null,fb);return}
+const qs=new URLSearchParams({w:fx(w)});
+if(prev)qs.set('prev',fx(prev));if(next)qs.set('next',fx(next));
+fetch(TTS+'/word?'+qs).then(r=>{if(!r.ok)throw 0;const ct=r.headers.get('content-type')||'';if(!ct.includes('audio'))throw 0;return r.blob()})
+.then(b=>{if(my!==tok)return;const u=URL.createObjectURL(b);ttsCache.set(key,u);cap(ttsCache,120);playUrl(u,null,fb)})
 .catch(fb);
 }
 function setPlaying(i){st.playing=i;document.querySelectorAll('.sn.playing').forEach(x=>x.classList.remove('playing'));const el=document.querySelector(`.sn[data-sn="${i}"]`);if(el)el.classList.add('playing')}
